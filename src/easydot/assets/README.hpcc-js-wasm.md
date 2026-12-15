@@ -6,6 +6,10 @@ outline: deep
 
 # @hpcc-js/wasm-graphviz
 
+<script setup>
+import GraphvizDemo from "../../.vitepress/components/GraphvizDemo.vue";
+</script>
+
 This package provides a WebAssembly wrapper around the [Graphviz](https://www.graphviz.org/) library. This allows for the rendering of DOT language graphs directly within a browser or NodeJS type environment.
 
 ## Installation
@@ -35,6 +39,49 @@ const graphviz = await Graphviz.load();
 const svg = graphviz.dot(`digraph { a -> b; }`);
 document.body.innerHTML = svg;
 ```
+
+## Try it
+
+<GraphvizDemo />
+
+## Text measurement
+
+In browsers and workers, text widths are calculated on the JavaScript host using
+Canvas 2D's `measureText`, with an `OffscreenCanvas` or a detached canvas element.
+Measurements are cached by text, font family, size, weight, style and stretch.
+The cache lives in C++, so cache hits avoid calling JavaScript. It uses LRU
+eviction with limits of 32,768 entries and a 4 MiB accounting budget, shared by
+layouts within a WASM instance. No full cache allocation is made up front.
+The byte budget includes owned keys, values and allowances for container
+overhead; actual heap usage also depends on the allocator and bucket storage.
+PostScript font aliases and HTML label bold/italic styles are resolved to match
+Graphviz's SVG output. Graphviz's line spacing and baseline offsets are preserved.
+Browser measurement and SVG output share the same CSS font-family serialization,
+quoting unusual font names while preserving Unicode names and fallback lists.
+Canvas-measured SVG text sets `textLength` and `lengthAdjust="spacingAndGlyphs"`
+to preserve the measured layout widths at the default point-sized viewport and
+when resizing SVGs. This can slightly adjust glyph widths to compensate for
+browser font hinting and fallback differences.
+
+This can change graph geometry compared with the built-in width estimates.
+Node.js and other hosts without a canvas API continue to use Graphviz's estimator.
+No canvas package is required for Node.js.
+
+Load custom web fonts before laying out a graph, for example:
+
+```typescript
+await document.fonts.load('14px "My Graph Font"', "Hello World");
+const graphviz = await Graphviz.load();
+const svg = graphviz.dot('digraph { node [fontname="My Graph Font"]; Hello -> World }');
+```
+
+Cached measurements are cleared when fonts finish loading and when Graphviz is
+unloaded. Re-run layout after loading a font to update an existing graph.
+Worker fonts must be loaded into the worker's own font set.
+
+The root `npm run build-cpp` also builds the native cache tests. From this
+package, `npm run test-cache` runs them through CTest without rebuilding.
+They are also included in this package's `npm test`.
 
 ## Programmatic Graph Construction
 
@@ -272,6 +319,23 @@ when finished to avoid memory leaks:
 Subgraph wrappers follow the same rule. The underlying subgraph _data_ is
 owned by the parent `Graph` and freed automatically when the parent is deleted;
 only the thin JS wrapper needs an explicit `delete()` / `using` block.
+
+The `Graphviz` instance itself is also disposable. Leaving its scope is
+equivalent to calling `Graphviz.unload()`, so declare it before the graphs that
+depend on it; `using` disposes in reverse order:
+
+```typescript
+{
+  using graphviz = await Graphviz.load();
+  using graph = graphviz.createGraph("G");
+  graph.addEdge("a", "b");
+  const svg = graph.layout();
+} // graph is deleted first, then Graphviz.unload() runs
+```
+
+`Graphviz.load()` returns a singleton, so disposing it unloads the module for
+every caller in the current JavaScript context. Disposing an instance that has
+already been unloaded does nothing.
 
 <!--@include: ../../docs/graphviz/src/graphviz/README.md-->
 
